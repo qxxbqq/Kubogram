@@ -1,4 +1,5 @@
 name: Kubogram
+run-name: Kubogram 1.1 · iPhone 6
 on:
   workflow_dispatch:
 
@@ -39,6 +40,8 @@ jobs:
             --target-device iphone --target-device ipad --minimum-deployment-target 12.0 \
             Telegram/Telegram-iOS/Base.lproj/LaunchScreen.xib
           git apply ../iphone6.patch
+          git apply --check ../performance.patch
+          git apply ../performance.patch
           for icon in Telegram/Telegram-iOS/DefaultAppIcon.xcassets/AppIconLLC.appiconset/*.png; do
             size=$(sips -g pixelWidth "$icon" | awk '/pixelWidth:/ {print $2}')
             sips -z "$size" "$size" ../assets/icon.png --out "$icon" >/dev/null
@@ -71,9 +74,9 @@ jobs:
           build = pathlib.Path("Telegram/BUILD")
           text = build.read_text()
           assert "<string>Telegram</string>" in text
-          # Exclude ReplayKit and the unprovisioned Siri integration.
-          text, removed = re.subn(r'(?m)^ +":(?:BroadcastUpload|Intents)Extension",\n', '', text)
-          assert removed == 2
+          # WidgetKit requires iOS 14; ReplayKit and Siri need provisioning.
+          text, removed = re.subn(r'(?m)^ +":(?:BroadcastUpload|Intents|Widget)Extension",\n', '', text)
+          assert removed == 3
           build.write_text(text.replace("<string>Telegram</string>", "<string>Kubogram</string>"))
           for strings in pathlib.Path("Telegram/Telegram-iOS").glob("*.lproj/InfoPlist.strings"):
               if b"CFBundleDisplayName" in strings.read_bytes():
@@ -106,6 +109,7 @@ jobs:
               data = plistlib.loads(z.read(info))
               print(data["CFBundleDisplayName"], data["CFBundleShortVersionString"], data["MinimumOSVersion"])
               assert not any(p.endswith("/embedded.mobileprovision") for p in z.namelist())
+              assert not any("/WidgetExtension.appex/" in p for p in z.namelist())
               assert data["CFBundleDisplayName"] == "Kubogram"
               assert data["CFBundleShortVersionString"] == "11.12.1"
               assert tuple(map(int, data["MinimumOSVersion"].split("."))) <= (12, 5, 8)

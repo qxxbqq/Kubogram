@@ -1,0 +1,1090 @@
+--- a/submodules/ChatListUI/Sources/ChatListController.swift
++++ b/submodules/ChatListUI/Sources/ChatListController.swift
+@@ -748,23 +748,6 @@
+             self.reloadFilters()
+         }
+         
+-        self.storiesPostingAvailabilityDisposable = (self.context.account.postbox.preferencesView(keys: [PreferencesKeys.appConfiguration])
+-        |> map { view -> AppConfiguration in
+-            let appConfiguration: AppConfiguration = view.values[PreferencesKeys.appConfiguration]?.get(AppConfiguration.self) ?? AppConfiguration.defaultValue
+-            return appConfiguration
+-        }
+-        |> distinctUntilChanged
+-        |> map { appConfiguration -> StoriesConfiguration.PostingAvailability in
+-            let storiesConfiguration = StoriesConfiguration.with(appConfiguration: appConfiguration)
+-            return storiesConfiguration.posting
+-        }
+-        |> deliverOnMainQueue
+-        ).startStrict(next: { [weak self] postingAvailability in
+-            if let self {
+-                self.storyPostingAvailability = postingAvailability
+-                self.storyPostingAvailabilityValue.set(postingAvailability)
+-            }
+-        })
+         
+         self.updateNavigationMetadata()
+     }
+@@ -2079,190 +2062,7 @@
+         
+         self.displayNodeDidLoad()
+         
+-        if case .chatList = self.location {
+-            let automaticDownloadNetworkType = context.account.networkType
+-            |> map { type -> MediaAutoDownloadNetworkType in
+-                switch type {
+-                    case .none, .wifi:
+-                        return .wifi
+-                    case .cellular:
+-                        return .cellular
+-                }
+-            }
+-            |> distinctUntilChanged
+-            
+-            let preferHighQualityStories: Signal<Bool, NoError> = combineLatest(
+-                context.sharedContext.automaticMediaDownloadSettings
+-                |> map { settings in
+-                    return settings.highQualityStories
+-                }
+-                |> distinctUntilChanged,
+-                context.engine.data.subscribe(
+-                    TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId)
+-                )
+-            )
+-            |> map { setting, peer -> Bool in
+-                let isPremium = peer?.isPremium ?? false
+-                return setting && isPremium
+-            }
+-            |> distinctUntilChanged
+-            
+-            self.preloadStorySubscriptionsDisposable = (combineLatest(queue: .mainQueue(),
+-                self.context.engine.messages.preloadStorySubscriptions(isHidden: self.location == .chatList(groupId: .archive), preferHighQuality: preferHighQualityStories),
+-                self.context.sharedContext.automaticMediaDownloadSettings,
+-                automaticDownloadNetworkType
+-            )
+-            |> deliverOnMainQueue).startStrict(next: { [weak self] resources, automaticMediaDownloadSettings, automaticDownloadNetworkType in
+-                guard let self else {
+-                    return
+-                }
+-                
+-                var autodownloadEnabled = true
+-                if !shouldDownloadMediaAutomatically(settings: automaticMediaDownloadSettings, peerType: .contact, networkType: automaticDownloadNetworkType, authorPeerId: nil, contactsPeerIds: [], media: nil, isStory: true) {
+-                    autodownloadEnabled = false
+-                }
+-                
+-                var resources = resources
+-                if !autodownloadEnabled {
+-                    resources.removeAll()
+-                }
+-                
+-                var validIds: [MediaId] = []
+-                for (_, info) in resources.sorted(by: { $0.value.priority < $1.value.priority }) {
+-                    if let mediaId = info.media.id {
+-                        validIds.append(mediaId)
+-                        if self.preloadStoryResourceDisposables[mediaId] == nil {
+-                            self.preloadStoryResourceDisposables[mediaId] = preloadStoryMedia(context: self.context, info: info).startStrict()
+-                        }
+-                    }
+-                }
+-                
+-                var removeIds: [MediaId] = []
+-                for (id, disposable) in self.preloadStoryResourceDisposables {
+-                    if !validIds.contains(id) {
+-                        removeIds.append(id)
+-                        disposable.dispose()
+-                    }
+-                }
+-                for id in removeIds {
+-                    self.preloadStoryResourceDisposables.removeValue(forKey: id)
+-                }
+-            })
+-            
+-            if self.previewing {
+-                self.storiesReady.set(.single(true))
+-            } else {
+-                self.storySubscriptionsDisposable = (self.context.engine.messages.storySubscriptions(isHidden: self.location == .chatList(groupId: .archive))
+-                |> deliverOnMainQueue).startStrict(next: { [weak self] rawStorySubscriptions in
+-                    guard let self else {
+-                        return
+-                    }
+-                    
+-                    self.rawStorySubscriptions = rawStorySubscriptions
+-                    var items: [EngineStorySubscriptions.Item] = []
+-                    if self.shouldFixStorySubscriptionOrder {
+-                        for peerId in self.fixedStorySubscriptionOrder {
+-                            if let item = rawStorySubscriptions.items.first(where: { $0.peer.id == peerId }) {
+-                                items.append(item)
+-                            }
+-                        }
+-                    }
+-                    for item in rawStorySubscriptions.items {
+-                        if !items.contains(where: { $0.peer.id == item.peer.id }) {
+-                            items.append(item)
+-                        }
+-                    }
+-                    self.orderedStorySubscriptions = EngineStorySubscriptions(
+-                        accountItem: rawStorySubscriptions.accountItem,
+-                        items: items,
+-                        hasMoreToken: rawStorySubscriptions.hasMoreToken
+-                    )
+-                    self.fixedStorySubscriptionOrder = items.map(\.peer.id)
+-                    
+-                    let transition: ContainedViewLayoutTransition
+-                    if self.didAppear {
+-                        transition = .animated(duration: 0.4, curve: .spring)
+-                    } else {
+-                        transition = .immediate
+-                    }
+-                    
+-                    self.chatListDisplayNode.temporaryContentOffsetChangeTransition = transition
+-                    self.requestLayout(transition: transition)
+-                    self.chatListDisplayNode.temporaryContentOffsetChangeTransition = nil
+-                    
+-                    if !shouldDisplayStoriesInChatListHeader(storySubscriptions: rawStorySubscriptions, isHidden: self.location == .chatList(groupId: .archive)) {
+-                        self.chatListDisplayNode.scrollToTopIfStoriesAreExpanded()
+-                    }
+-                    
+-                    self.storiesReady.set(.single(true))
+-                    
+-                    Queue.mainQueue().after(1.0, { [weak self] in
+-                        guard let self else {
+-                            return
+-                        }
+-                        self.maybeDisplayStoryTooltip()
+-                    })
+-                })
+-                self.storyProgressDisposable = (self.context.engine.messages.allStoriesUploadProgress()
+-                |> deliverOnMainQueue).startStrict(next: { [weak self] progress in
+-                    guard let self else {
+-                        return
+-                    }
+-                    self.updateStoryUploadProgress(progress)
+-                })
+-                
+-                if case .chatList(.root) = self.location {
+-                    self.storyArchiveSubscriptionsDisposable = (self.context.engine.messages.storySubscriptions(isHidden: true)
+-                    |> deliverOnMainQueue).startStrict(next: { [weak self] rawStoryArchiveSubscriptions in
+-                        guard let self else {
+-                            return
+-                        }
+-                        
+-                        self.rawStoryArchiveSubscriptions = rawStoryArchiveSubscriptions
+-                        
+-                        let archiveStoryState: ChatListNodeState.StoryState?
+-                        if rawStoryArchiveSubscriptions.items.isEmpty {
+-                            archiveStoryState = nil
+-                        } else {
+-                            var unseenCount = 0
+-                            for item in rawStoryArchiveSubscriptions.items {
+-                                if item.hasUnseen {
+-                                    unseenCount += 1
+-                                }
+-                            }
+-                            let hasUnseenCloseFriends = rawStoryArchiveSubscriptions.items.contains(where: { $0.hasUnseenCloseFriends })
+-                            archiveStoryState = ChatListNodeState.StoryState(
+-                                stats: EngineChatList.StoryStats(
+-                                    totalCount: rawStoryArchiveSubscriptions.items.count,
+-                                    unseenCount: unseenCount,
+-                                    hasUnseenCloseFriends: hasUnseenCloseFriends
+-                                ),
+-                                hasUnseenCloseFriends: hasUnseenCloseFriends
+-                            )
+-                        }
+-                        
+-                        self.chatListDisplayNode.mainContainerNode.currentItemNode.updateState { chatListState in
+-                            var chatListState = chatListState
+-                            
+-                            chatListState.archiveStoryState = archiveStoryState
+-                            
+-                            return chatListState
+-                        }
+-                        
+-                        self.storiesReady.set(.single(true))
+-                        
+-                        Queue.mainQueue().after(1.0, { [weak self] in
+-                            guard let self else {
+-                                return
+-                            }
+-                            self.maybeDisplayStoryTooltip()
+-                        })
+-                        
+-                        self.hasPendingStoriesPromise.set(rawStoryArchiveSubscriptions.accountItem?.hasPending ?? false)
+-                    })
+-                }
+-            }
+-        }
++        self.storiesReady.set(.single(true))
+     }
+     
+     private weak var storyTooltip: TooltipScreen?
+@@ -2334,9 +2134,6 @@
+     public override func displayNodeDidLoad() {
+         super.displayNodeDidLoad()
+         
+-        Queue.mainQueue().after(1.0) {
+-            self.context.prefetchManager?.prepareNextGreetingSticker()
+-        }
+     }
+     
+     public static var sharedPreviousPowerSavingEnabled: Bool?
+--- a/submodules/ChatListUI/Sources/Node/ChatListNode.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListNode.swift
+@@ -2855,7 +2855,6 @@
+                     strongSelf.enqueueHistoryPreloadUpdate()
+                 }
+                 
+-                var refreshStoryPeerIds: [PeerId] = []
+                 var isHiddenItemVisible = false
+                 if let range = range.visibleRange {
+                     let entryCount = chatListView.filteredEntries.count
+@@ -2872,9 +2871,6 @@
+                                     isHiddenItemVisible = true
+                                 }
+                             
+-                                if let peer = peerEntry.peer.chatMainPeer, !peerEntry.isContact, case let .user(user) = peer {
+-                                    refreshStoryPeerIds.append(user.id)
+-                                }
+                             
+                                 break
+                             case .GroupReferenceEntry:
+@@ -2890,9 +2886,6 @@
+                         state.hiddenItemShouldBeTemporaryRevealed = false
+                         return state
+                     }
+-                }
+-                if !refreshStoryPeerIds.isEmpty {
+-                    strongSelf.context.account.viewTracker.refreshStoryStatsForPeerIds(peerIds: refreshStoryPeerIds)
+                 }
+             }
+         }
+@@ -3531,7 +3524,7 @@
+                                 default:
+                                     break
+                                 }
+-                                if preloadItems.count >= 30 {
++                                if preloadItems.count >= 8 {
+                                     break
+                                 }
+                             }
+--- a/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
++++ b/submodules/TelegramUI/Sources/ChatHistoryListNode.swift
+@@ -713,8 +713,6 @@
+     private var adMessagesDisposable: Disposable?
+     private var preloadAdPeerName: String?
+     private let preloadAdPeerDisposable = MetaDisposable()
+-    private var didSetupRecommendedChannelsPreload = false
+-    private let preloadRecommendedChannelsDisposable = MetaDisposable()
+     private var seenAdIds: [Data] = []
+     private var pendingDynamicAdMessages: [Message] = []
+     private var pendingDynamicAdMessageInterval: Int?
+@@ -997,7 +995,7 @@
+         } else if let subject = subject, case let .pinnedMessages(maybeMessageId) = subject, let messageId = maybeMessageId {
+             self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .InitialSearch(subject: MessageHistoryInitialSearchSubject(location: .id(messageId), quote: nil), count: historyMessageCount, highlight: true, setupReply: false), id: 0)
+         } else {
+-            self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Initial(count: historyMessageCount), id: 0)
++            self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Initial(count: 30), id: 0)
+         }
+         self.chatHistoryLocationPromise.set(self.chatHistoryLocationValue!)
+         
+@@ -1023,7 +1021,7 @@
+         }
+         
+         self.refreshDisplayedItemRangeTimer = SwiftSignalKit.Timer(timeout: 10.0, repeat: true, completion: { [weak self] in
+-            guard let strongSelf = self else {
++            guard let strongSelf = self, strongSelf.isNodeLoaded, strongSelf.view.window != nil else {
+                 return
+             }
+             strongSelf.updateVisibleItemRange(force: true)
+@@ -1208,7 +1206,6 @@
+         self.canReadHistoryDisposable?.dispose()
+         self.loadedMessagesFromCachedDataDisposable?.dispose()
+         self.preloadAdPeerDisposable.dispose()
+-        self.preloadRecommendedChannelsDisposable.dispose()
+         self.refreshDisplayedItemRangeTimer?.invalidate()
+         self.genericReactionEffectDisposable?.dispose()
+         self.adMessagesDisposable?.dispose()
+@@ -1328,7 +1325,7 @@
+             if let resetScrollingMessageId {
+                 self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Scroll(subject: MessageHistoryScrollToSubject(index: .message(resetScrollingMessageId.index), quote: nil), anchorIndex: .message(resetScrollingMessageId.index), sourceIndex: .message(resetScrollingMessageId.index), scrollPosition: .top(resetScrollingMessageId.offset), animated: false, highlight: false, setupReply: false), id: (self.chatHistoryLocationValue?.id).flatMap({ $0 + 1 }) ?? 0)
+             } else {
+-                self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Initial(count: historyMessageCount), id: (self.chatHistoryLocationValue?.id).flatMap({ $0 + 1 }) ?? 0)
++                self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Initial(count: 30), id: (self.chatHistoryLocationValue?.id).flatMap({ $0 + 1 }) ?? 0)
+             }
+         }
+         self.frozenMessageForScrollingReset = nil
+@@ -1822,7 +1819,7 @@
+                                 chatHistoryLocation.id += 1
+                                 strongSelf.chatHistoryLocationValue = chatHistoryLocation
+                             } else {
+-                                strongSelf.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Initial(count: historyMessageCount), id: (strongSelf.chatHistoryLocationValue?.id).flatMap({ $0 + 1 }) ?? 0)
++                                strongSelf.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Initial(count: 30), id: (strongSelf.chatHistoryLocationValue?.id).flatMap({ $0 + 1 }) ?? 0)
+                             }
+                         }
+                     }
+@@ -2142,22 +2139,6 @@
+                     isFirstTime = false
+                 }
+                 
+-                if let strongSelf = self {
+-                    if let recommendedChannels, !recommendedChannels.channels.isEmpty && !recommendedChannels.isHidden {
+-                        if !strongSelf.didSetupRecommendedChannelsPreload {
+-                            strongSelf.didSetupRecommendedChannelsPreload = true
+-                            let preloadDisposable = DisposableSet()
+-                            for channel in recommendedChannels.channels.prefix(5) {
+-                                preloadDisposable.add(strongSelf.context.account.viewTracker.polledChannel(peerId: channel.peer.id).startStrict())
+-                                preloadDisposable.add(strongSelf.context.account.addAdditionalPreloadHistoryPeerId(peerId: channel.peer.id))
+-                            }
+-                            strongSelf.preloadRecommendedChannelsDisposable.set(preloadDisposable)
+-                        }
+-                    } else {
+-                        strongSelf.didSetupRecommendedChannelsPreload = false
+-                        strongSelf.preloadRecommendedChannelsDisposable.set(nil)
+-                    }
+-                }
+ 
+                 if let strongSelf = self, updatedScrollPosition == nil, case .InteractiveChanges = reason, case let .known(offset) = strongSelf.visibleContentOffset(), abs(offset) <= 0.9, let previous = previous {
+                     var fillsScreen = true
+@@ -2759,7 +2740,6 @@
+             var downloadableResourceIds: [(messageId: MessageId, resourceId: String)] = []
+             var allVisibleAnchorMessageIds: [(MessageId, Int)] = []
+             var visibleAdOpaqueIds: [Data] = []
+-            var peerIdsWithRefreshStories: [PeerId] = []
+             var visibleBusinessBotMessageId: EngineMessage.Id?
+             
+             if indexRange.0 <= indexRange.1 {
+@@ -2768,9 +2748,6 @@
+                     
+                     switch historyView.filteredEntries[i] {
+                     case let .MessageEntry(message, _, _, _, _, _):
+-                        if let author = message.author as? TelegramUser {
+-                            peerIdsWithRefreshStories.append(author.id)
+-                        }
+                         
+                         var hasUnconsumedMention = false
+                         var hasUnconsumedContent = false
+@@ -2887,9 +2864,6 @@
+                             allVisibleAnchorMessageIds.append((message.id, nodeIndex))
+                         }
+                     case let .MessageGroupEntry(_, messages, _):
+-                        if let author = messages.first?.0.author as? TelegramUser {
+-                            peerIdsWithRefreshStories.append(author.id)
+-                        }
+                         
+                         for (message, _, _, _, _) in messages {
+                             var hasUnconsumedMention = false
+@@ -3107,9 +3081,6 @@
+                 for opaqueId in visibleAdOpaqueIds {
+                     self.markAdAsSeen(opaqueId: opaqueId)
+                 }
+-            }
+-            if !peerIdsWithRefreshStories.isEmpty {
+-                self.context.account.viewTracker.refreshStoryStatsForPeerIds(peerIds: peerIdsWithRefreshStories)
+             }
+             
+             self.currentEarlierPrefetchMessages = toEarlierMediaMessages
+--- a/submodules/TelegramUI/Sources/ChatController.swift
++++ b/submodules/TelegramUI/Sources/ChatController.swift
+@@ -318,7 +318,6 @@
+     var bankCardDisposable: MetaDisposable?
+     var hasActiveGroupCallDisposable: Disposable?
+     var sendAsPeersDisposable: Disposable?
+-    var preloadAttachBotIconsDisposables: DisposableSet?
+     var keepMessageCountersSyncrhonizedDisposable: Disposable?
+     var keepSavedMessagesSyncrhonizedDisposable: Disposable?
+     var saveMediaDisposable: MetaDisposable?
+@@ -497,8 +496,6 @@
+     
+     var focusOnSearchAfterAppearance: (ChatSearchDomain, String)?
+     
+-    let keepPeerInfoScreenDataHotDisposable = MetaDisposable()
+-    let preloadAvatarDisposable = MetaDisposable()
+     
+     let peekData: ChatPeekTimeout?
+     let peekTimerDisposable = MetaDisposable()
+@@ -5810,8 +5807,6 @@
+         self.shareStatusDisposable?.dispose()
+         self.context.sharedContext.mediaManager.galleryHiddenMediaManager.removeTarget(self)
+         self.updateSlowmodeStatusDisposable.dispose()
+-        self.keepPeerInfoScreenDataHotDisposable.dispose()
+-        self.preloadAvatarDisposable.dispose()
+         self.peekTimerDisposable.dispose()
+         self.hasActiveGroupCallDisposable?.dispose()
+         self.createVoiceChatDisposable.dispose()
+@@ -5822,7 +5817,6 @@
+         self.addMemberDisposable.dispose()
+         self.joinChannelDisposable.dispose()
+         self.sendAsPeersDisposable?.dispose()
+-        self.preloadAttachBotIconsDisposables?.dispose()
+         self.keepMessageCountersSyncrhonizedDisposable?.dispose()
+         self.keepSavedMessagesSyncrhonizedDisposable?.dispose()
+         self.translationStateDisposable?.dispose()
+@@ -6651,28 +6645,6 @@
+                 })]), in: .window(.root))
+             }))
+             
+-            if case let .peer(peerId) = self.chatLocation {
+-                let context = self.context
+-                self.keepPeerInfoScreenDataHotDisposable.set(keepPeerInfoScreenDataHot(context: context, peerId: peerId, chatLocation: self.chatLocation, chatLocationContextHolder: self.chatLocationContextHolder).startStrict())
+-                
+-                if peerId.namespace == Namespaces.Peer.CloudUser {
+-                    self.preloadAvatarDisposable.set((peerInfoProfilePhotosWithCache(context: context, peerId: peerId)
+-                    |> mapToSignal { (complete, result) -> Signal<Never, NoError> in
+-                        var signals: [Signal<Never, NoError>] = [.complete()]
+-                        for i in 0 ..< min(1, result.count) {
+-                            if let video = result[i].videoRepresentations.first {
+-                                let duration: Double = (video.representation.startTimestamp ?? 0.0) + (i == 0 ? 4.0 : 2.0)
+-                                signals.append(preloadVideoResource(postbox: context.account.postbox, userLocation: .other, userContentType: .video, resourceReference: video.reference, duration: duration))
+-                            }
+-                        }
+-                        return combineLatest(signals) |> mapToSignal { _ in
+-                            return .never()
+-                        }
+-                    }).startStrict())
+-                }
+-            }
+-            
+-            self.preloadAttachBotIconsDisposables = AttachmentController.preloadAttachBotIcons(context: self.context)
+         }
+         
+         if let _ = self.focusOnSearchAfterAppearance {
+--- a/submodules/TelegramUI/Sources/PrefetchManager.swift
++++ b/submodules/TelegramUI/Sources/PrefetchManager.swift
+@@ -52,46 +52,10 @@
+         }
+         |> distinctUntilChanged
+         
+-        let appConfiguration = account.postbox.preferencesView(keys: [PreferencesKeys.appConfiguration])
+-        |> take(1)
+-        |> map { view in
+-            return view.values[PreferencesKeys.appConfiguration]?.get(AppConfiguration.self) ?? .defaultValue
+-        }
+-        
+-        let orderedPreloadMedia = combineLatest(account.viewTracker.orderedPreloadMedia, TelegramEngine(account: account).stickers.loadedStickerPack(reference: .animatedEmoji, forceActualized: false), appConfiguration)
+-        |> map { orderedPreloadMedia, stickerPack, appConfiguration -> [PrefetchMediaItem] in
+-            let emojiSounds = AnimatedEmojiSoundsConfiguration.with(appConfiguration: appConfiguration, account: account)
+-            let chatHistoryMediaItems = orderedPreloadMedia.map { PrefetchMediaItem.chatHistory($0) }
+-            var stickerItems: [PrefetchMediaItem] = []
+-            switch stickerPack {
+-                case let .result(_, items, _):
+-                    var animatedEmojiStickers: [String: StickerPackItem] = [:]
+-                    for item in items {
+-                        if let emoji = item.getStringRepresentationsOfIndexKeys().first {
+-                            animatedEmojiStickers[emoji.basicEmoji.0] = item
+-                        }
+-                    }
+-                    
+-                    let popularEmoji = ["\u{2764}", "👍", "👎", "😳", "😒", "🥳", "😡", "😮", "😂", "😘", "😍", "🙄", "😎"]
+-                    for emoji in popularEmoji {
+-                        if let sticker = animatedEmojiStickers[emoji] {
+-                            let stickerFile = sticker.file._parse()
+-                            if let _ = account.postbox.mediaBox.completedResourcePath(stickerFile.resource) {
+-                            } else {
+-                                stickerItems.append(.animatedEmojiSticker(stickerFile))
+-                            }
+-                        }
+-                    }
+-                default:
+-                    break
+-            }
+-            
+-            var prefetchItems: [PrefetchMediaItem] = []
+-            prefetchItems.append(contentsOf: chatHistoryMediaItems)
+-            prefetchItems.append(contentsOf: stickerItems)
+-            prefetchItems.append(contentsOf: emojiSounds.sounds.values.map { .animatedEmojiSticker($0) })
+-            
+-            return prefetchItems
++        // Load sticker packs and emoji sounds on demand, not during login.
++        let orderedPreloadMedia = account.viewTracker.orderedPreloadMedia
++        |> map { items -> [PrefetchMediaItem] in
++            return items.prefix(6).map { PrefetchMediaItem.chatHistory($0) }
+         }
+         
+         self.listDisposable = (combineLatest(orderedPreloadMedia, sharedContext.automaticMediaDownloadSettings, networkType)
+--- a/submodules/ChatListUI/Sources/Node/ChatListItem.swift
++++ b/submodules/ChatListUI/Sources/Node/ChatListItem.swift
+@@ -1876,7 +1876,7 @@
+                     
+                     if isKnown {
+                         let photo = personalPhoto ?? profilePhoto
+-                        if let photo = photo, item.context.sharedContext.energyUsageSettings.loopEmoji, (!photo.videoRepresentations.isEmpty || photo.emojiMarkup != nil) {
++                        if let photo = photo, (!photo.videoRepresentations.isEmpty || photo.emojiMarkup != nil) {
+                             let videoNode: AvatarVideoNode
+                             if let current = strongSelf.avatarVideoNode {
+                                 videoNode = current
+@@ -3220,7 +3220,7 @@
+                             } else if peer.isFake {
+                                 currentCredibilityIconContent = .text(color: item.presentationData.theme.chat.message.incoming.scamColor, string: item.presentationData.strings.Message_FakeAccount.uppercased())
+                             } else if let emojiStatus = peer.emojiStatus {
+-                                currentStatusIconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: item.presentationData.theme.list.mediaPlaceholderColor, themeColor: item.presentationData.theme.list.itemAccentColor, loopMode: .count(2))
++                                currentStatusIconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: item.presentationData.theme.list.mediaPlaceholderColor, themeColor: item.presentationData.theme.list.itemAccentColor, loopMode: .forever)
+                                 if let color = emojiStatus.color {
+                                     currentStatusIconParticleColor = UIColor(rgb: UInt32(bitPattern: color))
+                                 }
+@@ -3251,7 +3251,7 @@
+                     } else if peer.isFake {
+                         currentCredibilityIconContent = .text(color: item.presentationData.theme.chat.message.incoming.scamColor, string: item.presentationData.strings.Message_FakeAccount.uppercased())
+                     } else if let emojiStatus = peer.emojiStatus {
+-                        currentStatusIconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: item.presentationData.theme.list.mediaPlaceholderColor, themeColor: item.presentationData.theme.list.itemAccentColor, loopMode: .count(2))
++                        currentStatusIconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: item.presentationData.theme.list.mediaPlaceholderColor, themeColor: item.presentationData.theme.list.itemAccentColor, loopMode: .forever)
+                         if let color = emojiStatus.color {
+                             currentStatusIconParticleColor = UIColor(rgb: UInt32(bitPattern: color))
+                         }
+@@ -4728,7 +4728,7 @@
+                             animationRenderer: item.interaction.animationRenderer,
+                             content: currentStatusIconContent,
+                             particleColor: currentStatusIconParticleColor,
+-                            isVisibleForAnimations: strongSelf.visibilityStatus && item.context.sharedContext.energyUsageSettings.loopEmoji,
++                            isVisibleForAnimations: strongSelf.visibilityStatus,
+                             action: nil
+                         )
+                         strongSelf.statusIconComponent = statusIconComponent
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageItemImpl/Sources/ChatMessageDateHeader.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageItemImpl/Sources/ChatMessageDateHeader.swift
+@@ -1077,7 +1077,7 @@
+             self.avatarNode.setPeer(context: context, theme: theme, peer: EnginePeer(peer), authorOfMessage: authorOfMessage, overrideImage: overrideImage, emptyColor: emptyColor, synchronousLoad: synchronousLoad, displayDimensions: CGSize(width: 38.0, height: 38.0))
+         }
+         
+-        if peer.isPremium && context.sharedContext.energyUsageSettings.autoplayVideo {
++        if peer.isPremium {
+             self.cachedDataDisposable.set((context.account.postbox.peerView(id: peer.id)
+             |> deliverOnMainQueue).startStrict(next: { [weak self] peerView in
+                 guard let strongSelf = self else {
+--- a/submodules/AvatarVideoNode/Sources/AvatarVideoNode.swift
++++ b/submodules/AvatarVideoNode/Sources/AvatarVideoNode.swift
+@@ -16,7 +16,7 @@
+ import TelegramAnimatedStickerNode
+ import StickerResources
+ 
+-private let maxVideoLoopCount = 2
++private let maxVideoLoopCount = Int.max
+ 
+ public final class AvatarVideoNode: ASDisplayNode {
+     private let context: AccountContext
+--- a/submodules/TelegramUI/Components/InteractiveTextComponent/Sources/InteractiveTextNodeWithEntities.swift
++++ b/submodules/TelegramUI/Components/InteractiveTextComponent/Sources/InteractiveTextNodeWithEntities.swift
+@@ -288,7 +288,7 @@
+         animation: ListViewItemUpdateAnimation,
+         applyArguments: InteractiveTextNode.ApplyArguments
+     ) {
+-        self.enableLooping = context.sharedContext.energyUsageSettings.loopEmoji
++        self.enableLooping = true
+         
+         var displayContentsUnderSpoilers = false
+         if let textLayout {
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode/Sources/ChatMessageTextBubbleContentNode.swift
+@@ -733,7 +733,7 @@
+                                     animation: animation,
+                                     spoilerTextColor: messageTheme.primaryTextColor,
+                                     spoilerEffectColor: messageTheme.secondaryTextColor,
+-                                    areContentAnimationsEnabled: item.context.sharedContext.energyUsageSettings.loopEmoji,
++                                    areContentAnimationsEnabled: true,
+                                     spoilerExpandRect: spoilerExpandRect,
+                                     crossfadeContents: { [weak strongSelf] sourceView in
+                                         guard let strongSelf else {
+--- a/submodules/TelegramUI/Components/ChatTitleView/Sources/ChatTitleView.swift
++++ b/submodules/TelegramUI/Components/ChatTitleView/Sources/ChatTitleView.swift
+@@ -887,7 +887,7 @@
+         var titleStatusParticleColor: UIColor?
+         switch self.titleStatusIcon {
+         case let .emojiStatus(emojiStatus):
+-            titleStatusContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: self.theme.list.mediaPlaceholderColor, themeColor: self.theme.list.itemAccentColor, loopMode: .count(2))
++            titleStatusContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: self.theme.list.mediaPlaceholderColor, themeColor: self.theme.list.itemAccentColor, loopMode: .forever)
+             if let color = emojiStatus.color {
+                 titleStatusParticleColor = UIColor(rgb: UInt32(bitPattern: color))
+             }
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift
+@@ -2216,7 +2216,7 @@
+                 } else if effectiveAuthor.isFake {
+                     currentCredibilityIcon = (.text(color: incoming ? item.presentationData.theme.theme.chat.message.incoming.scamColor : item.presentationData.theme.theme.chat.message.outgoing.scamColor, string: item.presentationData.strings.Message_FakeAccount.uppercased()), nil)
+                 } else if let emojiStatus = effectiveAuthor.emojiStatus {
+-                    currentCredibilityIcon = (.animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 20.0, height: 20.0), placeholderColor: incoming ? item.presentationData.theme.theme.chat.message.incoming.mediaPlaceholderColor : item.presentationData.theme.theme.chat.message.outgoing.mediaPlaceholderColor, themeColor: color.withMultipliedAlpha(0.4), loopMode: .count(2)), emojiStatus.color.flatMap { UIColor(rgb: UInt32(bitPattern: $0)) })
++                    currentCredibilityIcon = (.animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 20.0, height: 20.0), placeholderColor: incoming ? item.presentationData.theme.theme.chat.message.incoming.mediaPlaceholderColor : item.presentationData.theme.theme.chat.message.outgoing.mediaPlaceholderColor, themeColor: color.withMultipliedAlpha(0.4), loopMode: .forever), emojiStatus.color.flatMap { UIColor(rgb: UInt32(bitPattern: $0)) })
+                 } else if effectiveAuthor.isVerified {
+                     currentCredibilityIcon = (.verified(fillColor: item.presentationData.theme.theme.list.itemCheckColors.fillColor, foregroundColor: item.presentationData.theme.theme.list.itemCheckColors.foregroundColor, sizeType: .compact), nil)
+                 } else if effectiveAuthor.isPremium {
+--- a/submodules/TelegramUI/Components/ChatListTitleView/Sources/ChatListTitleView.swift
++++ b/submodules/TelegramUI/Components/ChatListTitleView/Sources/ChatListTitleView.swift
+@@ -139,7 +139,7 @@
+                 case .premium:
+                     statusContent = .premium(color: self.theme.list.itemAccentColor)
+                 case let .emoji(emojiStatus):
+-                    statusContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 22.0, height: 22.0), placeholderColor: self.theme.list.mediaPlaceholderColor, themeColor: self.theme.list.itemAccentColor, loopMode: .count(2))
++                    statusContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 22.0, height: 22.0), placeholderColor: self.theme.list.mediaPlaceholderColor, themeColor: self.theme.list.itemAccentColor, loopMode: .forever)
+                     if let color = emojiStatus.color {
+                         statusParticleColor = UIColor(rgb: UInt32(bitPattern: color))
+                     }
+@@ -385,7 +385,7 @@
+             case .premium:
+                 statusContent = .premium(color: self.theme.list.itemAccentColor)
+             case let .emoji(emoji):
+-                statusContent = .animation(content: .customEmoji(fileId: emoji.fileId), size: CGSize(width: 22.0, height: 22.0), placeholderColor: self.theme.list.mediaPlaceholderColor, themeColor: self.theme.list.itemAccentColor, loopMode: .count(2))
++                statusContent = .animation(content: .customEmoji(fileId: emoji.fileId), size: CGSize(width: 22.0, height: 22.0), placeholderColor: self.theme.list.mediaPlaceholderColor, themeColor: self.theme.list.itemAccentColor, loopMode: .forever)
+             }
+             
+             var titleCredibilityIconTransition = ComponentTransition(transition)
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageAnimatedStickerItemNode/Sources/ChatMessageAnimatedStickerItemNode.swift
+@@ -559,15 +559,12 @@
+         }
+         
+         var file: TelegramMediaFile?
+-        var playbackMode: AnimatedStickerPlaybackMode = .loop
++        var playbackMode: AnimatedStickerPlaybackMode = .once
+         var isEmoji = false
+         var fitzModifier: EmojiFitzModifier?
+         
+         if let telegramFile = self.telegramFile {
+             file = telegramFile
+-            if !item.context.sharedContext.energyUsageSettings.loopStickers {
+-                playbackMode = .once
+-            }
+         } else if let emojiFile = self.emojiFile {
+             file = emojiFile
+             
+@@ -628,7 +625,7 @@
+                         if file.isCustomEmoji {
+                             dimensions = PixelDimensions(dimensions.cgSize.aspectFitted(CGSize(width: 512.0, height: 512.0)))
+                         }
+-                        let fittedSize = isEmoji ? dimensions.cgSize.aspectFilled(CGSize(width: 384.0, height: 384.0)) : dimensions.cgSize.aspectFitted(CGSize(width: 384.0, height: 384.0))
++                        let fittedSize = isEmoji ? dimensions.cgSize.aspectFilled(CGSize(width: 320.0, height: 320.0)) : dimensions.cgSize.aspectFitted(CGSize(width: 320.0, height: 320.0))
+                         
+                         let pathPrefix = item.context.account.postbox.mediaBox.shortLivedResourceCachePathPrefix(file.resource.id)
+                         let mode: AnimatedStickerMode = .direct(cachePathPrefix: pathPrefix)
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageGiftBubbleContentNode/Sources/ChatMessageGiftBubbleContentNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageGiftBubbleContentNode/Sources/ChatMessageGiftBubbleContentNode.swift
+@@ -1007,7 +1007,7 @@
+                                     }
+                                     
+                                     buttonIconNode = DefaultAnimatedStickerNodeImpl()
+-                                    buttonIconNode.setup(source: AnimatedStickerNodeLocalFileSource(name: buttonIcon), width: 60, height: 60, playbackMode: .loop, mode: .direct(cachePathPrefix: nil))
++                                    buttonIconNode.setup(source: AnimatedStickerNodeLocalFileSource(name: buttonIcon), width: 60, height: 60, playbackMode: .once, mode: .direct(cachePathPrefix: nil))
+                                     strongSelf.buttonContentNode.addSubnode(buttonIconNode)
+                                     strongSelf.buttonIconNode = buttonIconNode
+                                     buttonIconNode.playLoop()
+--- a/submodules/TelegramUI/Components/Gifts/GiftAnimationComponent/Sources/GiftCompositionComponent.swift
++++ b/submodules/TelegramUI/Components/Gifts/GiftAnimationComponent/Sources/GiftCompositionComponent.swift
+@@ -139,7 +139,6 @@
+             var patternFile: TelegramMediaFile?
+             var files: [Int64: TelegramMediaFile] = [:]
+                         
+-            var loop = false
+             switch component.subject {
+             case let .generic(file):
+                 animationFile = file
+@@ -180,7 +179,6 @@
+                     self.previewTimer = nil
+                 }
+             case let .preview(sampleAttributes):
+-                loop = true
+                 
+                 if self.previewModels.isEmpty {
+                     var models: [StarGift.UniqueGift.Attribute] = []
+@@ -348,19 +346,15 @@
+                     self.addSubview(animationNode.view)
+                     
+                     let pathPrefix = component.context.account.postbox.mediaBox.shortLivedResourceCachePathPrefix(file.resource.id)
+-                    animationNode.setup(source: AnimatedStickerResourceSource(account: component.context.account, resource: file.resource, isVideo: file.isVideoSticker), width: Int(iconSize.width * 1.6), height: Int(iconSize.height * 1.6), playbackMode: .loop, mode: .direct(cachePathPrefix: pathPrefix))
++                    animationNode.setup(source: AnimatedStickerResourceSource(account: component.context.account, resource: file.resource, isVideo: file.isVideoSticker), width: Int(iconSize.width * 1.6), height: Int(iconSize.height * 1.6), playbackMode: .once, mode: .direct(cachePathPrefix: pathPrefix))
+                                      
+                     if let startFromIndex {
+                         if let animationNode = animationNode as? DefaultAnimatedStickerNodeImpl {
+-                            animationNode.playbackMode = loop ? .loop : .once
++                            animationNode.playbackMode = .once
+                         }
+                         animationNode.play(firstFrame: false, fromIndex: startFromIndex)
+                     } else {
+-                        if loop {
+-                            animationNode.playLoop()
+-                        } else {
+-                            animationNode.playOnce()
+-                        }
++                        animationNode.playOnce()
+                     }
+                     animationNode.visibility = true
+                     animationNode.updateLayout(size: iconSize)
+--- a/submodules/TelegramUI/Components/Chat/ChatMediaInputStickerGridItem/Sources/ChatMediaInputStickerGridItem.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMediaInputStickerGridItem/Sources/ChatMediaInputStickerGridItem.swift
+@@ -440,7 +440,7 @@
+                     let dimensions = item.stickerItem.file.dimensions ?? PixelDimensions(width: 512, height: 512)
+                     let fitSize = item.large ? CGSize(width: 384.0, height: 384.0) : CGSize(width: 160.0, height: 160.0)
+                     let fittedDimensions = dimensions.cgSize.aspectFitted(fitSize)
+-                    animationNode.setup(source: AnimatedStickerResourceSource(account: item.context.account, resource: item.stickerItem.file._parse().resource, isVideo: item.stickerItem.file.isVideoSticker), width: Int(fittedDimensions.width), height: Int(fittedDimensions.height), playbackMode: .loop, mode: .direct(cachePathPrefix: nil))
++                    animationNode.setup(source: AnimatedStickerResourceSource(account: item.context.account, resource: item.stickerItem.file._parse().resource, isVideo: item.stickerItem.file.isVideoSticker), width: Int(fittedDimensions.width), height: Int(fittedDimensions.height), playbackMode: .once, mode: .direct(cachePathPrefix: nil))
+                 }
+             }
+         }
+--- a/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/Sources/ChatMessageInteractiveMediaNode.swift
++++ b/submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/Sources/ChatMessageInteractiveMediaNode.swift
+@@ -1961,7 +1961,7 @@
+                                     let mediaManager = context.sharedContext.mediaManager
+                                     
+                                     let streamVideo = isMediaStreamable(message: message, media: updatedVideoFile)
+-                                    let loopVideo = updatedVideoFile.isAnimated
++                                    let loopVideo = false
+                                     
+                                     let videoContent: UniversalVideoContent
+                                     if useInlineHLS && NativeVideoContent.isHLSVideo(file: updatedVideoFile) {
+--- a/submodules/GalleryUI/Sources/GalleryController.swift
++++ b/submodules/GalleryUI/Sources/GalleryController.swift
+@@ -245,7 +245,7 @@
+             let content: UniversalVideoContent
+             let captureProtected = message.isCopyProtected() || message.containsSecretMedia || message.minAutoremoveOrClearTimeout == viewOnceTimeout || message.paidContent != nil
+             if file.isAnimated {
+-                content = NativeVideoContent(id: .message(message.stableId, file.fileId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: file), imageReference: mediaImage.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), loopVideo: true, enableSound: false, tempFilePath: tempFilePath, captureProtected: captureProtected, storeAfterDownload: generateStoreAfterDownload?(message, file))
++                content = NativeVideoContent(id: .message(message.stableId, file.fileId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: file), imageReference: mediaImage.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), loopVideo: false, enableSound: false, tempFilePath: tempFilePath, captureProtected: captureProtected, storeAfterDownload: generateStoreAfterDownload?(message, file))
+             } else {
+                 if true || (file.mimeType == "video/mpeg4" || file.mimeType == "video/mov" || file.mimeType == "video/mp4") {
+                     var isHLS = false
+--- a/submodules/TelegramUniversalVideoContent/Sources/NativeVideoContent.swift
++++ b/submodules/TelegramUniversalVideoContent/Sources/NativeVideoContent.swift
+@@ -558,7 +558,7 @@
+         self.player = player
+         
+         var actionAtEndImpl: (() -> Void)?
+-        if self.enableSound && !self.loopVideo {
++        if !self.loopVideo && (self.enableSound || self.fileReference.media.isAnimated) {
+             player.actionAtEnd = .action({
+                 actionAtEndImpl?()
+             })
+@@ -629,7 +629,7 @@
+         self.thumbnailPlayer = thumbnailPlayer
+         
+         var actionAtEndImpl: (() -> Void)?
+-        if self.enableSound && !self.loopVideo {
++        if !self.loopVideo && (self.enableSound || self.fileReference.media.isAnimated) {
+             thumbnailPlayer.actionAtEnd = .action({
+                 actionAtEndImpl?()
+             })
+--- a/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
++++ b/submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift
+@@ -1587,7 +1587,7 @@
+                         if let item = strongSelf.item, let _ = item.content as? PlatformVideoContent {
+                             strongSelf.videoNode?.play()
+                         } else {
+-                            strongSelf.videoNode?.playOnceWithSound(playAndRecord: false, seek: seek, actionAtEnd: isAnimated ? .loop : strongSelf.actionAtEnd)
++                            strongSelf.videoNode?.playOnceWithSound(playAndRecord: false, seek: seek, actionAtEnd: isAnimated ? .stop : strongSelf.actionAtEnd)
+                         }
+ 
+                         Queue.mainQueue().after(0.1) {
+@@ -2234,14 +2234,6 @@
+     }
+     
+     private var actionAtEnd: MediaPlayerPlayOnceWithSoundActionAtEnd {
+-        if let item = self.item {
+-            if !item.isSecret, let content = item.content as? NativeVideoContent, content.duration <= 30 {
+-                return .loop
+-            }
+-            if !item.isSecret, let content = item.content as? HLSVideoContent, content.duration <= 30 {
+-                return .loop
+-            }
+-        }
+         return .stop
+     }
+     
+--- a/submodules/TelegramUI/Components/EntityKeyboard/Sources/GifPagerContentComponent.swift
++++ b/submodules/TelegramUI/Components/EntityKeyboard/Sources/GifPagerContentComponent.swift
+@@ -823,7 +823,7 @@
+                     itemLayer.bounds = CGRect(origin: CGPoint(), size: itemFrame.size)
+                     itemTransition.setPosition(layer: itemLayer, position: itemFrame.center)
+                     
+-                    itemLayer.isVisibleForAnimations = true
++                    itemLayer.isVisibleForAnimations = false
+                     
+                     if let placeholderView = self.visibleItemPlaceholderViews[itemId] {
+                         if placeholderView.layer.position != itemPosition || placeholderView.layer.bounds != itemBounds {
+--- a/submodules/TelegramPresentationData/Sources/PresentationData.swift
++++ b/submodules/TelegramPresentationData/Sources/PresentationData.swift
+@@ -104,7 +104,7 @@
+         self.dateTimeFormat = dateTimeFormat
+         self.nameDisplayOrder = nameDisplayOrder
+         self.nameSortOrder = nameSortOrder
+-        self.reduceMotion = reduceMotion
++        self.reduceMotion = true
+         self.largeEmoji = largeEmoji
+     }
+     
+--- a/submodules/TelegramUI/Components/MultiAnimationRenderer/Sources/MultiAnimationRenderer.swift
++++ b/submodules/TelegramUI/Components/MultiAnimationRenderer/Sources/MultiAnimationRenderer.swift
+@@ -960,51 +960,60 @@
+     
+     public var useYuvA: Bool = false
+     private var groupContext: GroupContext?
+-    private var frameSkip: Int
+     private var displayTimer: Foundation.Timer?
+-    
++    private var observers: [NSObjectProtocol] = []
++    private var suspended = false
+     private(set) var isPlaying: Bool = false {
+         didSet {
+-            if self.isPlaying != oldValue {
+-                if self.isPlaying {
+-                    if self.displayTimer == nil {
+-                        final class TimerTarget: NSObject {
+-                            private let f: () -> Void
+-                            
+-                            init(_ f: @escaping () -> Void) {
+-                                self.f = f
+-                            }
+-                            
+-                            @objc func timerEvent() {
+-                                self.f()
+-                            }
+-                        }
+-                        let frameInterval = Double(self.frameSkip) / 60.0
+-                        let displayTimer = Foundation.Timer(timeInterval: frameInterval, target: TimerTarget { [weak self] in
+-                            guard let strongSelf = self else {
+-                                return
+-                            }
+-                            strongSelf.animationTick(frameInterval: frameInterval)
+-                        }, selector: #selector(TimerTarget.timerEvent), userInfo: nil, repeats: true)
+-                        self.displayTimer = displayTimer
+-                        RunLoop.main.add(displayTimer, forMode: .common)
+-                    }
+-                } else {
+-                    if let displayTimer = self.displayTimer {
+-                        self.displayTimer = nil
+-                        displayTimer.invalidate()
+-                    }
+-                }
+-            }
+-        }
+-    }
+-    
++            if oldValue != self.isPlaying {
++                self.updateTimer()
++            }
++        }
++    }
++
+     public init() {
+-        if !ProcessInfo.processInfo.isLowPowerModeEnabled && ProcessInfo.processInfo.processorCount > 2 {
+-            self.frameSkip = 1
+-        } else {
+-            self.frameSkip = 2
+-        }
++        let center = NotificationCenter.default
++        self.observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
++            self?.suspended = true
++            self?.updateTimer()
++        })
++        self.observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
++            self?.suspended = false
++            self?.updateTimer()
++        })
++        if #available(iOS 11.0, *) {
++            self.observers.append(center.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
++                self?.updateTimer()
++            })
++        }
++    }
++
++    deinit {
++        self.displayTimer?.invalidate()
++        for observer in self.observers {
++            NotificationCenter.default.removeObserver(observer)
++        }
++    }
++
++    private func updateTimer() {
++        self.displayTimer?.invalidate()
++        self.displayTimer = nil
++        guard self.isPlaying, !self.suspended else { return }
++        var fps = 15.0
++        if #available(iOS 11.0, *) {
++            switch ProcessInfo.processInfo.thermalState {
++            case .serious: fps = 10.0
++            case .critical: return
++            default: break
++            }
++        }
++        let interval = 1.0 / fps
++        let timer = Foundation.Timer(timeInterval: interval, repeats: true) { [weak self] _ in
++            self?.animationTick(frameInterval: interval)
++        }
++        timer.tolerance = interval * 0.1
++        self.displayTimer = timer
++        RunLoop.main.add(timer, forMode: .default)
+     }
+     
+     public func add(target: MultiAnimationRenderTarget, cache: AnimationCache, itemId: String, unique: Bool, size: CGSize, fetch: @escaping (AnimationCacheFetchOptions) -> Disposable) -> Disposable {
+--- a/submodules/TelegramUI/Components/AnimationCache/Sources/AnimationCache.swift
++++ b/submodules/TelegramUI/Components/AnimationCache/Sources/AnimationCache.swift
+@@ -1449,7 +1449,7 @@
+             if ProcessInfo.processInfo.processorCount > 2 {
+                 fetchQueueCount = 3
+             } else {
+-                fetchQueueCount = 2
++                fetchQueueCount = 1
+             }
+             
+             self.fetchQueues = (0 ..< fetchQueueCount).map { i in Queue(name: "AnimationCacheImpl-Fetch\(i)", qos: .default) }
+--- a/submodules/TelegramUI/Components/LottieAnimationCache/Sources/LottieAnimationCache.swift
++++ b/submodules/TelegramUI/Components/LottieAnimationCache/Sources/LottieAnimationCache.swift
+@@ -14,16 +14,7 @@
+             return
+         }
+         
+-        let frameSkip: Int = 2
+-        /*if animation.frameRate >= 60 {
+-            if ProcessInfo.processInfo.processorCount > 2 {
+-                frameSkip = 1
+-            } else {
+-                frameSkip = 2
+-            }
+-        } else {
+-            frameSkip = 1
+-        }*/
++        let frameSkip = max(1, Int(animation.frameRate) / 15)
+         
+         let frameDuration = Double(frameSkip) / Double(animation.frameRate)
+         for i in stride(from: 0, through: animation.frameCount - 1, by: frameSkip) {
+--- a/submodules/TelegramAnimatedStickerNode/Sources/AnimatedStickerUtils.swift
++++ b/submodules/TelegramAnimatedStickerNode/Sources/AnimatedStickerUtils.swift
+@@ -114,7 +114,7 @@
+ }
+ 
+ private let threadPool: ThreadPool = {
+-    return ThreadPool(threadCount: 3, threadPriority: 0.5)
++    return ThreadPool(threadCount: 2, threadPriority: 0.5)
+ }()
+ 
+ public func cacheAnimatedStickerFrames(data: Data, size: CGSize, fitzModifier: EmojiFitzModifier? = nil, cacheKey: String) -> Signal<CachedMediaResourceRepresentationResult, NoError> {
+--- a/submodules/LocalMediaResources/Sources/FetchPhotoLibraryImageResource.swift
++++ b/submodules/LocalMediaResources/Sources/FetchPhotoLibraryImageResource.swift
+@@ -102,7 +102,7 @@
+     }
+ }
+ 
+-private let fetchPhotoWorkers = ThreadPool(threadCount: 3, threadPriority: 0.2)
++private let fetchPhotoWorkers = ThreadPool(threadCount: 2, threadPriority: 0.2)
+ 
+ public func fetchPhotoLibraryResource(localIdentifier: String, width: Int32?, height: Int32?, format: MediaImageFormat?, quality: Int32?, hd: Bool, useExif: Bool) -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError> {
+     return Signal { subscriber in
+--- a/submodules/SoftwareVideo/Sources/SoftwareVideoLayerFrameManager.swift
++++ b/submodules/SoftwareVideo/Sources/SoftwareVideoLayerFrameManager.swift
+@@ -8,7 +8,7 @@
+ import AVFoundation
+ 
+ public let softwareVideoApplyQueue = Queue()
+-public let softwareVideoWorkers = ThreadPool(threadCount: 3, threadPriority: 0.2)
++public let softwareVideoWorkers = ThreadPool(threadCount: 2, threadPriority: 0.2)
+ private var nextWorker = 0
+ 
+ public final class SoftwareVideoLayerFrameManager {
+--- a/submodules/DirectMediaImageCache/Sources/DirectMediaImageCache.swift
++++ b/submodules/DirectMediaImageCache/Sources/DirectMediaImageCache.swift
+@@ -219,6 +219,7 @@
+ }
+ 
+ public final class DirectMediaImageCache {
++    private static let thumbnailQueue = Queue(name: "Kubogram.Thumbnails", qos: .utility)
+     public final class GetMediaResult {
+         public let image: UIImage?
+         public let blurredImage: UIImage?
+@@ -441,7 +442,7 @@
+                     return EmptyDisposable
+                 }
+             }
+-            |> runOn(.concurrentDefaultQueue()))
++            |> runOn(DirectMediaImageCache.thumbnailQueue))
+         }
+     }
+     
+@@ -554,7 +555,7 @@
+                     return EmptyDisposable
+                 }
+             }
+-            |> runOn(.concurrentDefaultQueue()))
++            |> runOn(DirectMediaImageCache.thumbnailQueue))
+         }
+     }
+     
+@@ -587,7 +588,7 @@
+                     return EmptyDisposable
+                 }
+             }
+-            |> runOn(.concurrentDefaultQueue()))
++            |> runOn(DirectMediaImageCache.thumbnailQueue))
+         }
+     }
+ }
+--- a/submodules/TelegramPresentationData/Sources/PresentationsResourceCache.swift
++++ b/submodules/TelegramPresentationData/Sources/PresentationsResourceCache.swift
+@@ -54,6 +54,19 @@
+ public final class PresentationsResourceCache {
+     private let imageCache = Atomic<PresentationsResourceCacheHolder>(value: PresentationsResourceCacheHolder())
+     private let objectCache = Atomic<PresentationsResourceAnyCacheHolder>(value: PresentationsResourceAnyCacheHolder())
++    private var memoryWarningObserver: NSObjectProtocol?
++
++    init() {
++        self.memoryWarningObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
++            _ = self?.imageCache.swap(PresentationsResourceCacheHolder())
++        }
++    }
++
++    deinit {
++        if let observer = self.memoryWarningObserver {
++            NotificationCenter.default.removeObserver(observer)
++        }
++    }
+     
+     public func image(_ key: Int32, _ theme: PresentationTheme, _ generate: (PresentationTheme) -> UIImage?) -> UIImage? {
+         let result = self.imageCache.with { holder -> UIImage? in
+--- a/submodules/LegacyComponents/Sources/TGMemoryImageCache.m
++++ b/submodules/LegacyComponents/Sources/TGMemoryImageCache.m
+@@ -55,6 +55,7 @@
+         _hardMemoryLimit = MAX(hardMemoryLimit, softMemoryLimit);
+         _cache = [[NSMutableDictionary alloc] init];
+         _averageColors = [[NSMutableDictionary alloc] init];
++        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(kubogramMemoryWarning:) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+     }
+     return self;
+ }
+@@ -90,11 +91,17 @@
+     _cacheSize += size;
+ }
+ 
++- (void)kubogramMemoryWarning:(NSNotification *)notification
++{
++    [self clearCache];
++}
++
+ - (void)clearCache
+ {
+     [_queue dispatch:^
+     {
+         [_cache removeAllObjects];
++        [_averageColors removeAllObjects];
+         _cacheSize = 0;
+     }];
+ }
+--- a/submodules/LegacyComponents/Sources/TGMediaEditingContext.m
++++ b/submodules/LegacyComponents/Sources/TGMediaEditingContext.m
+@@ -1284,22 +1284,22 @@
+ 
+ + (NSUInteger)imageSoftMemoryLimit
+ {
+-    return 13 * 1024 * 1024;
++    return 8 * 1024 * 1024;
+ }
+ 
+ + (NSUInteger)imageHardMemoryLimit
+ {
+-    return 15 * 1024 * 1024;
++    return 11 * 1024 * 1024;
+ }
+ 
+ + (NSUInteger)originalImageSoftMemoryLimit
+ {
+-    return 12 * 1024 * 1024;
++    return 8 * 1024 * 1024;
+ }
+ 
+ + (NSUInteger)originalImageHardMemoryLimit
+ {
+-    return 14 * 1024 * 1024;
++    return 11 * 1024 * 1024;
+ }
+ 
+ + (NSUInteger)thumbnailImageSoftMemoryLimit
