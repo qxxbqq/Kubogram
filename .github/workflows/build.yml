@@ -22,8 +22,9 @@ jobs:
             echo "::error::Set TG_API_ID and TG_API_HASH in Actions secrets"
             exit 1
           }
-          sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
           xcodebuild -version
+          xcrun simctl list runtimes
       - uses: actions/checkout@v4
         with:
           repository: Swiftgram/Telegram-iOS
@@ -34,6 +35,9 @@ jobs:
         working-directory: source
         run: |
           git apply --check ../iphone6.patch
+          xcrun ibtool --compile "$RUNNER_TEMP/LaunchScreen.nib" \
+            --target-device iphone --target-device ipad --minimum-deployment-target 12.0 \
+            Telegram/Telegram-iOS/Base.lproj/LaunchScreen.xib
           git apply ../iphone6.patch
           git diff --stat
           git diff --name-only -z -- '*.swift' | xargs -0 -n1 xcrun swiftc -frontend -parse
@@ -71,7 +75,7 @@ jobs:
         run: |
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
           python3 -u build-system/Make/Make.py \
-            --bazelUserRoot=/private/var/tmp/bzl \
+            --overrideXcodeVersion --bazelUserRoot=/private/var/tmp/bzl \
             build --configurationPath=build-system/appstore-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=release_arm64 --buildNumber="$((110000 + GITHUB_RUN_NUMBER))"
