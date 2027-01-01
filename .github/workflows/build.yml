@@ -76,7 +76,9 @@ jobs:
                   strings.write_text(re.sub(r'"CFBundleDisplayName"\s*=\s*"[^"]*";', '"CFBundleDisplayName" = "Kubogram";', strings.read_text()))
           path = pathlib.Path("build-system/appstore-configuration.json")
           config = json.loads(path.read_text())
-          config.update(api_id=os.environ["API_ID"], api_hash=os.environ["API_HASH"])
+          # AppSync builds have no Apple-provisioned CloudKit container.
+          # Prevent Network.swift from creating CKContainer.default() on launch.
+          config.update(api_id=os.environ["API_ID"], api_hash=os.environ["API_HASH"], enable_icloud=False)
           path.write_text(json.dumps(config))
           PY
       - name: Build ARM64 IPA for re-signing
