@@ -89,21 +89,25 @@ jobs:
             build --configurationPath=build-system/appstore-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=release_arm64 --buildNumber="$((110000 + GITHUB_RUN_NUMBER))"
-          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa ../Kubogram.ipa
+          cp bazel-bin/Telegram/Telegram.ipa "$GITHUB_WORKSPACE/Kubogram.ipa"
+      - name: Verify Kubogram package
+        id: verify
+        run: |
           python3 - <<'PY'
           import plistlib, zipfile, re
-          with zipfile.ZipFile("../Kubogram.ipa") as z:
+          with zipfile.ZipFile("Kubogram.ipa") as z:
               info, = [p for p in z.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info.plist", p)]
-              assert not any(p.endswith("/embedded.mobileprovision") for p in z.namelist())
               data = plistlib.loads(z.read(info))
-              print(data["CFBundleShortVersionString"], data["MinimumOSVersion"])
+              print(data["CFBundleDisplayName"], data["CFBundleShortVersionString"], data["MinimumOSVersion"])
+              assert not any(p.endswith("/embedded.mobileprovision") for p in z.namelist())
               assert data["CFBundleDisplayName"] == "Kubogram"
               assert data["CFBundleShortVersionString"] == "11.12.1"
               assert tuple(map(int, data["MinimumOSVersion"].split("."))) <= (12, 5, 8)
           PY
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (steps.verify.outcome == 'success' || steps.verify.outcome == 'failure') }}
         with:
-          name: Kubogram
+          name: ${{ steps.verify.outcome == 'success' && 'Kubogram' || 'Kubogram-unverified' }}
           path: Kubogram.ipa
           if-no-files-found: error
           retention-days: 3
