@@ -3,24 +3,26 @@
 <p align="center">
   <strong>Неофициальный клиент на базе Telegram 11.12.1</strong><br>
   Проверено на <strong>iPhone 6 · iOS 12.5.8 + Amethyst JB</strong><br><br>
-  <a href="https://github.com/qxxbqq/Kubogram/releases/download/appsync-11.12.1-8-pixel/Kubogram-Pixel-AppSync.ipa"><strong>Скачать IPA · 8.1 Pixel · 70,3 МиБ</strong></a>
+  <a href="https://github.com/qxxbqq/Kubogram/releases/download/v1.0/Kubogram-Pixel-AppSync.ipa"><strong>Скачать Kubogram 1.0 · IPA · 70,3 МиБ</strong></a>
   · <a href="https://github.com/qxxbqq/Kubogram/releases">Все версии</a>
   · <a href="BUILDING.md">Собрать самостоятельно</a>
 </p>
 
+**Стабильная версия:** [1.0](https://github.com/qxxbqq/Kubogram/releases/tag/v1.0) · **В разработке:** 1.1
+
 ## Установка
 
-Для установки **8.1 Pixel** через Filza потребуется **AppSync Unified**.
+Для установки **Kubogram 1.0** через Filza потребуется **AppSync Unified**.
 
 1. Скачай `Kubogram-Pixel-AppSync.ipa` на iPhone. Для доступа к приватному релизу войди в GitHub.
 2. Открой файл в **Filza** и нажми **Install**.
-3. Запусти **Kubogram**. Если обновляешься с версии 8, устанавливай поверх неё без удаления приложения.
+3. Запусти **Kubogram**. Если у тебя уже установлена сборка 8.1 Pixel, переустанавливать её не нужно — это и есть версия 1.0.
 
 У Kubogram свой идентификатор `io.qxxbqq.kubogram`, поэтому его можно установить рядом с официальным Telegram.
 
 ## Что изменилось
 
-Оптимизации **Kubogram 8.1 Pixel** по сравнению с Telegram 11.12.1.
+Оптимизации **Kubogram 1.0** по сравнению с Telegram 11.12.1.
 
 ### Прокрутка, память и предзагрузка
 
