@@ -1,14 +1,14 @@
-# iPhone 6 Lite — экспериментальная сборка для iOS 12.5.8
+# Kubogram — неофициальный клиент для iPhone 6 на iOS 12.5.8
 
 База: [исходники 11.12.1](https://github.com/Swiftgram/Telegram-iOS/tree/8afaf50d59ffd7fbaf062ce99be4bde6f9979d1e).
-В этой ревизии нет фирменных модулей Swiftgram. Это модифицированный клиент Telegram, а не полная замена Swiftgram. Для переноса функций форка нужны их исходники.
+Основа — Telegram без дополнительных модулей Swiftgram.
 
 ## Как запустить с Windows
 
 1. Создай пустой **приватный** репозиторий на GitHub. В Settings → Billing проверь доступные минуты Actions для macOS и лимит расходов. Сборка большая и может исчерпать бесплатную квоту.
 2. Загрузи `iphone6.patch` в корень через Add file → Upload files. Через Add file → Create new file задай имя `.github/workflows/build.yml` и скопируй туда содержимое одноимённого файла из архива. Сохрани оба файла в основной ветке. Внешнюю папку Lite и ZIP загружать не нужно.
 3. Получи свои `api_id` и `api_hash` в [API development tools](https://my.telegram.org/apps). В Settings → Secrets and variables → Actions → New repository secret создай `TG_API_ID` и `TG_API_HASH`. Значения попадут в бинарник, не публикуй артефакт.
-4. Actions → iPhone 6 Lite → Run workflow. При успехе в Artifacts появится `iPhone6-Lite`. Скачай и распакуй в течение 3 дней.
+4. Actions → Kubogram → Run workflow. При успехе в Artifacts появится `Kubogram`. Скачай и распакуй в течение 3 дней.
 5. IPA использует тестовую подпись проекта. Перед установкой нужна переподпись, например через Sideloadly на Windows со своим Apple ID и отдельным Bundle ID. При бесплатной подписи обычно нужно повторять каждые 7 дней. Push-уведомления могут не работать. Не удаляй рабочий клиент до проверки входа и переписки.
 
 ## Изменения и проверка
