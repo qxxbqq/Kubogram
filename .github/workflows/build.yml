@@ -1,0 +1,83 @@
+name: iPhone 6 Lite
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Xcode and API settings
+        env:
+          API_ID: ${{ secrets.TG_API_ID }}
+          API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          [[ "$API_ID" =~ ^[0-9]+$ && "$API_HASH" =~ ^[a-fA-F0-9]{32}$ ]] || {
+            echo "::error::Set TG_API_ID and TG_API_HASH in Actions secrets"
+            exit 1
+          }
+          sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+          xcodebuild -version
+      - uses: actions/checkout@v4
+        with:
+          repository: Swiftgram/Telegram-iOS
+          ref: 8afaf50d59ffd7fbaf062ce99be4bde6f9979d1e
+          path: source
+          persist-credentials: false
+      - name: Apply Lite patch and check Swift syntax
+        working-directory: source
+        run: |
+          git apply --check ../iphone6.patch
+          git apply ../iphone6.patch
+          git diff --stat
+          git diff --name-only -z -- '*.swift' | xargs -0 -n1 xcrun swiftc -frontend -parse
+      - name: Fetch pinned dependencies
+        working-directory: source
+        run: |
+          git config submodule.submodules/rlottie/rlottie.url https://github.com/TelegramMessenger/rlottie.git
+          git config submodule.submodules/TgVoipWebrtc/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
+          git submodule update --init --recursive --jobs 4 --depth 1
+      - name: Configure client
+        working-directory: source
+        env:
+          API_ID: ${{ secrets.TG_API_ID }}
+          API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          path = pathlib.Path("build-system/appstore-configuration.json")
+          config = json.loads(path.read_text())
+          config.update(api_id=os.environ["API_ID"], api_hash=os.environ["API_HASH"])
+          path.write_text(json.dumps(config))
+          PY
+      - name: Build ARM64 IPA for re-signing
+        working-directory: source
+        run: |
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --bazelUserRoot=/private/var/tmp/bzl \
+            build --configurationPath=build-system/appstore-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 --buildNumber="$((110000 + GITHUB_RUN_NUMBER))"
+          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa ../iPhone6-Lite.ipa
+          python3 - <<'PY'
+          import plistlib, zipfile, re
+          with zipfile.ZipFile("../iPhone6-Lite.ipa") as z:
+              info, = [p for p in z.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info.plist", p)]
+              data = plistlib.loads(z.read(info))
+              print(data["CFBundleShortVersionString"], data["MinimumOSVersion"])
+              assert data["CFBundleShortVersionString"] == "11.12.1"
+              assert tuple(map(int, data["MinimumOSVersion"].split("."))) <= (12, 5, 8)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iPhone6-Lite
+          path: iPhone6-Lite.ipa
+          if-no-files-found: error
+          retention-days: 3
