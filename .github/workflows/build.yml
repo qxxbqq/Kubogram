@@ -73,7 +73,8 @@ jobs:
       - name: Build ARM64 IPA for re-signing
         working-directory: source
         run: |
-          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          # Package an unsigned device IPA for ReProvision.
+          printf '\nbuild --//Telegram:disableProvisioningProfiles\nbuild --features=disable_legacy_signing\n' >> .bazelrc
           python3 -u build-system/Make/Make.py \
             --overrideXcodeVersion --bazelUserRoot=/private/var/tmp/bzl \
             build --configurationPath=build-system/appstore-configuration.json \
@@ -84,6 +85,7 @@ jobs:
           import plistlib, zipfile, re
           with zipfile.ZipFile("../Kubogram.ipa") as z:
               info, = [p for p in z.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info.plist", p)]
+              assert not any(p.endswith("/embedded.mobileprovision") for p in z.namelist())
               data = plistlib.loads(z.read(info))
               print(data["CFBundleShortVersionString"], data["MinimumOSVersion"])
               assert data["CFBundleDisplayName"] == "Kubogram"
