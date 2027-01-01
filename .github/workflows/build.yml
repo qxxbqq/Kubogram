@@ -55,6 +55,15 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, os, pathlib, re
+          # This rules_apple revision embeds profiles even for unsigned device builds.
+          rules = pathlib.Path("build-system/bazel-rules/rules_apple/apple/internal/ios_rules.bzl")
+          code, count = re.subn(
+              r'if platform_prerequisites\.platform\.is_device:(\s+processor_partials\.append\(\s+partials\.provisioning_profile_partial\(\s+actions = actions,\s+profile_artifact = ([\w.]+),)',
+              r'if platform_prerequisites.platform.is_device and \2:\1',
+              rules.read_text(),
+          )
+          assert count == 6, "Unexpected rules_apple revision"
+          rules.write_text(code)
           build = pathlib.Path("Telegram/BUILD")
           text = build.read_text()
           assert "<string>Telegram</string>" in text
