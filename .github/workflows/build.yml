@@ -67,9 +67,9 @@ jobs:
           build = pathlib.Path("Telegram/BUILD")
           text = build.read_text()
           assert "<string>Telegram</string>" in text
-          # Upstream fake signing profiles omit the ReplayKit upload extension.
-          text, removed = re.subn(r'(?m)^ +":BroadcastUploadExtension",\n', '', text)
-          assert removed == 1
+          # Exclude ReplayKit and the unprovisioned Siri integration.
+          text, removed = re.subn(r'(?m)^ +":(?:BroadcastUpload|Intents)Extension",\n', '', text)
+          assert removed == 2
           build.write_text(text.replace("<string>Telegram</string>", "<string>Kubogram</string>"))
           for strings in pathlib.Path("Telegram/Telegram-iOS").glob("*.lproj/InfoPlist.strings"):
               if b"CFBundleDisplayName" in strings.read_bytes():
@@ -78,7 +78,7 @@ jobs:
           config = json.loads(path.read_text())
           # AppSync builds have no Apple-provisioned CloudKit container.
           # Prevent Network.swift from creating CKContainer.default() on launch.
-          config.update(api_id=os.environ["API_ID"], api_hash=os.environ["API_HASH"], enable_icloud=False)
+          config.update(api_id=os.environ["API_ID"], api_hash=os.environ["API_HASH"], enable_icloud=False, enable_siri=False)
           path.write_text(json.dumps(config))
           PY
       - name: Build ARM64 IPA for re-signing
