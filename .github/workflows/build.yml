@@ -54,6 +54,9 @@ jobs:
           build = pathlib.Path("Telegram/BUILD")
           text = build.read_text()
           assert "<string>Telegram</string>" in text
+          # Upstream fake signing profiles omit the ReplayKit upload extension.
+          text, removed = re.subn(r'(?m)^ +":BroadcastUploadExtension",\n', '', text)
+          assert removed == 1
           build.write_text(text.replace("<string>Telegram</string>", "<string>Kubogram</string>"))
           for strings in pathlib.Path("Telegram/Telegram-iOS").glob("*.lproj/InfoPlist.strings"):
               if b"CFBundleDisplayName" in strings.read_bytes():
