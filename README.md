@@ -2,6 +2,7 @@
 
 База: [исходники 11.12.1](https://github.com/Swiftgram/Telegram-iOS/tree/8afaf50d59ffd7fbaf062ce99be4bde6f9979d1e).
 Основа — Telegram без дополнительных модулей Swiftgram.
+Расширение трансляции экрана ReplayKit исключено: в исходном комплекте тестовой подписи для него нет профиля.
 
 ## Как запустить с Windows
 
