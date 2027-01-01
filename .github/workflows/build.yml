@@ -1,4 +1,4 @@
-name: iPhone 6 Lite
+name: Kubogram
 on:
   workflow_dispatch:
 
@@ -50,7 +50,14 @@ jobs:
           API_HASH: ${{ secrets.TG_API_HASH }}
         run: |
           python3 - <<'PY'
-          import json, os, pathlib
+          import json, os, pathlib, re
+          build = pathlib.Path("Telegram/BUILD")
+          text = build.read_text()
+          assert "<string>Telegram</string>" in text
+          build.write_text(text.replace("<string>Telegram</string>", "<string>Kubogram</string>"))
+          for strings in pathlib.Path("Telegram/Telegram-iOS").glob("*.lproj/InfoPlist.strings"):
+              if b"CFBundleDisplayName" in strings.read_bytes():
+                  strings.write_text(re.sub(r'"CFBundleDisplayName"\s*=\s*"[^"]*";', '"CFBundleDisplayName" = "Kubogram";', strings.read_text()))
           path = pathlib.Path("build-system/appstore-configuration.json")
           config = json.loads(path.read_text())
           config.update(api_id=os.environ["API_ID"], api_hash=os.environ["API_HASH"])
@@ -65,19 +72,20 @@ jobs:
             build --configurationPath=build-system/appstore-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=release_arm64 --buildNumber="$((110000 + GITHUB_RUN_NUMBER))"
-          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa ../iPhone6-Lite.ipa
+          cp bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa ../Kubogram.ipa
           python3 - <<'PY'
           import plistlib, zipfile, re
-          with zipfile.ZipFile("../iPhone6-Lite.ipa") as z:
+          with zipfile.ZipFile("../Kubogram.ipa") as z:
               info, = [p for p in z.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info.plist", p)]
               data = plistlib.loads(z.read(info))
               print(data["CFBundleShortVersionString"], data["MinimumOSVersion"])
+              assert data["CFBundleDisplayName"] == "Kubogram"
               assert data["CFBundleShortVersionString"] == "11.12.1"
               assert tuple(map(int, data["MinimumOSVersion"].split("."))) <= (12, 5, 8)
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: iPhone6-Lite
-          path: iPhone6-Lite.ipa
+          name: Kubogram
+          path: Kubogram.ipa
           if-no-files-found: error
           retention-days: 3
