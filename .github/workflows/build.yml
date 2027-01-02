@@ -1,152 +1,81 @@
 name: Kubogram
-run-name: Kubogram 1.1 · iPhone 6
+run-name: Kubogram 2.0 · Telegram 13.5 · iOS 12 port
 on:
   workflow_dispatch:
     inputs:
       runner:
-        description: macOS build host
+        description: Intel Mac
         type: choice
-        default: macos-15
-        options:
-          - macos-15
-          - macos-15-intel
-
+        default: macos-15-intel
+        options: [macos-15-intel]
 permissions:
   contents: read
-
 jobs:
-  ipa:
-    runs-on: ${{ inputs.runner }}
-    timeout-minutes: 350
+  port:
+    runs-on: macos-15-intel
+    timeout-minutes: 175
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check Xcode and API settings
-        env:
-          API_ID: ${{ secrets.TG_API_ID }}
-          API_HASH: ${{ secrets.TG_API_HASH }}
-        run: |
-          [[ "$API_ID" =~ ^[0-9]+$ && "$API_HASH" =~ ^[a-fA-F0-9]{32}$ ]] || {
-            echo "::error::Set TG_API_ID and TG_API_HASH in Actions secrets"
-            exit 1
-          }
-          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
-          xcodebuild -version
-          xcrun simctl list runtimes
       - uses: actions/checkout@v4
         with:
-          repository: Swiftgram/Telegram-iOS
-          ref: 8afaf50d59ffd7fbaf062ce99be4bde6f9979d1e
+          repository: TelegramMessenger/Telegram-iOS
+          ref: 4334a025cfdfcbf10ed5d98d5f07914797e7c19f
           path: source
           persist-credentials: false
-      - name: Apply Lite patch and check Swift syntax
+      - name: Configure isolated iOS 12 target
         working-directory: source
         run: |
-          git apply --check ../iphone6.patch
-          xcrun ibtool --compile "$RUNNER_TEMP/LaunchScreen.nib" \
-            --target-device iphone --target-device ipad --minimum-deployment-target 12.0 \
-            Telegram/Telegram-iOS/Base.lproj/LaunchScreen.xib
-          git apply ../iphone6.patch
-          git apply --check ../performance.patch
-          git apply ../performance.patch
-          cp ../compat/RoundVideo.swift submodules/TelegramApi/Sources/
-          cp ../compat/FetchRoundVideo.swift submodules/TelegramCore/Sources/State/
-          xcrun swiftc -frontend -parse ../compat/FetchRoundVideo.swift
-          xcrun swiftc -whole-module-optimization -Onone -emit-object \
-            submodules/TelegramApi/Sources/*.swift ../compat/tests/main.swift \
-            -o "$RUNNER_TEMP/round-video-test.o"
-          xcrun swiftc "$RUNNER_TEMP/round-video-test.o" -o "$RUNNER_TEMP/round-video-test"
-          "$RUNNER_TEMP/round-video-test"
-          for icon in Telegram/Telegram-iOS/DefaultAppIcon.xcassets/AppIconLLC.appiconset/*.png; do
-            size=$(sips -g pixelWidth "$icon" | awk '/pixelWidth:/ {print $2}')
-            sips -z "$size" "$size" ../assets/icon.png --out "$icon" >/dev/null
-          done
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          xcodebuild -version
+          python3 ../port.py
           git diff --stat
-          git diff --name-only -z -- '*.swift' | xargs -0 -n1 xcrun swiftc -frontend -parse
+      - name: Compile TelegramApi for iPhone 6
+        id: api
+        continue-on-error: true
+        working-directory: source/submodules/TelegramApi
+        run: |
+          bash generate-swiftpm.sh
+          swift build --target TelegramApi --triple arm64-apple-ios12.0 \
+            --sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -j 3
+          python3 - <<'PY'
+          import pathlib, subprocess, re
+          for module in ['TelegramApi', 'TelegramApiObjC']:
+              objects = list(pathlib.Path('.build').glob('arm64-apple-ios*/debug/'+module+'.build/**/*.o'))
+              assert objects, module
+              for obj in objects:
+                  out = subprocess.check_output(['xcrun','otool','-l',str(obj)],text=True)
+                  assert re.search(r'minos 12\.0\b',out), obj
+              print(module, len(objects), 'objects targeting iOS 12')
+          PY
       - name: Fetch pinned dependencies
         working-directory: source
         run: |
-          git config submodule.submodules/rlottie/rlottie.url https://github.com/TelegramMessenger/rlottie.git
           git config submodule.submodules/TgVoipWebrtc/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
           git submodule update --init --recursive --jobs 4 --depth 1
-      - name: Configure client
-        working-directory: source
-        env:
-          API_ID: ${{ secrets.TG_API_ID }}
-          API_HASH: ${{ secrets.TG_API_HASH }}
-        run: |
-          python3 - <<'PY'
-          import json, os, pathlib, platform, re
-          if platform.machine() == "x86_64":
-              # https://releases.bazel.build/8.2.1/release/bazel-8.2.1-darwin-x86_64.sha256
-              versions = pathlib.Path("versions.json")
-              pins = json.loads(versions.read_text())
-              assert pins["bazel"].startswith("8.2.1:")
-              pins["bazel"] = "8.2.1:366842d097b7aaf8dba4fff2c3ae333e48b28a9d2b440981183aa4afd8a4bf9f"
-              versions.write_text(json.dumps(pins))
-              # Keep native code generation on Intel; cross-compile both C and C++ for iOS.
-              td = pathlib.Path("third-party/td/build-td-bazel.sh")
-              script = td.read_text()
-              marker = 'cmake -G"Unix Makefiles" -DCMAKE_TOOLCHAIN_FILE=toolchain.cmake'
-              assert script.count(marker) == 1
-              td.write_text(script.replace(marker, 'CXXFLAGS="$CFLAGS" ' + marker + ' -DCMAKE_OSX_ARCHITECTURES=arm64'))
-          # This rules_apple revision embeds profiles even for unsigned device builds.
-          rules = pathlib.Path("build-system/bazel-rules/rules_apple/apple/internal/ios_rules.bzl")
-          code, count = re.subn(
-              r'if platform_prerequisites\.platform\.is_device:(\s+processor_partials\.append\(\s+partials\.provisioning_profile_partial\(\s+actions = actions,\s+profile_artifact = ([\w.]+),)',
-              r'if platform_prerequisites.platform.is_device and \2:\1',
-              rules.read_text(),
-          )
-          assert count == 6, "Unexpected rules_apple revision"
-          rules.write_text(code)
-          build = pathlib.Path("Telegram/BUILD")
-          text = build.read_text()
-          assert "<string>Telegram</string>" in text
-          # WidgetKit requires iOS 14; ReplayKit and Siri need provisioning.
-          text, removed = re.subn(r'(?m)^ +":(?:BroadcastUpload|Intents|Widget)Extension",\n', '', text)
-          assert removed == 3
-          build.write_text(text.replace("<string>Telegram</string>", "<string>Kubogram</string>"))
-          for strings in pathlib.Path("Telegram/Telegram-iOS").glob("*.lproj/InfoPlist.strings"):
-              if b"CFBundleDisplayName" in strings.read_bytes():
-                  strings.write_text(re.sub(r'"CFBundleDisplayName"\s*=\s*"[^"]*";', '"CFBundleDisplayName" = "Kubogram";', strings.read_text()))
-          path = pathlib.Path("build-system/appstore-configuration.json")
-          config = json.loads(path.read_text())
-          # AppSync builds have no Apple-provisioned CloudKit container.
-          # Prevent Network.swift from creating CKContainer.default() on launch.
-          config.update(api_id=os.environ["API_ID"], api_hash=os.environ["API_HASH"], enable_icloud=False, enable_siri=False)
-          path.write_text(json.dumps(config))
-          PY
-      - name: Build ARM64 IPA for re-signing
+      - name: Build Telegram for arm64 and collect porting errors
         working-directory: source
         run: |
-          # Package an unsigned device IPA for ReProvision.
-          printf '\nbuild --//Telegram:disableProvisioningProfiles\nbuild --features=disable_legacy_signing\n' >> .bazelrc
-          python3 -u build-system/Make/Make.py \
-            --overrideXcodeVersion --bazelUserRoot=/private/var/tmp/bzl \
-            build --configurationPath=build-system/appstore-configuration.json \
+          set -o pipefail
+          python3 -u build-system/Make/Make.py --overrideXcodeVersion \
+            --bazelUserRoot=/private/var/tmp/kubo2 build \
+            --configurationPath=build-system/appstore-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
-            --configuration=release_arm64 --buildNumber="$((110000 + GITHUB_RUN_NUMBER))"
-          cp bazel-bin/Telegram/Telegram.ipa "$GITHUB_WORKSPACE/Kubogram.ipa"
-      - name: Verify Kubogram package
-        id: verify
+            --configuration=debug_arm64 --buildNumber="$((200000 + GITHUB_RUN_NUMBER))" \
+            2>&1 | tee "$RUNNER_TEMP/port.log"
+          test "${{ steps.api.outcome }}" = success
+      - name: Collect diagnostics
+        if: always()
         run: |
-          python3 - <<'PY'
-          import plistlib, zipfile, re
-          with zipfile.ZipFile("Kubogram.ipa") as z:
-              info, = [p for p in z.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info.plist", p)]
-              data = plistlib.loads(z.read(info))
-              print(data["CFBundleDisplayName"], data["CFBundleShortVersionString"], data["MinimumOSVersion"])
-              assert not any(p.endswith("/embedded.mobileprovision") for p in z.namelist())
-              assert not any("/WidgetExtension.appex/" in p for p in z.namelist())
-              assert data["CFBundleDisplayName"] == "Kubogram"
-              assert data["CFBundleShortVersionString"] == "11.12.1"
-              assert tuple(map(int, data["MinimumOSVersion"].split("."))) <= (12, 5, 8)
-          PY
+          if test -f "$RUNNER_TEMP/port.log"; then
+            grep -E 'error: |ERROR: |fatal error:' "$RUNNER_TEMP/port.log" | cut -c1-400 | sort -u > errors.txt || true
+            head -60 errors.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && (steps.verify.outcome == 'success' || steps.verify.outcome == 'failure') }}
+        if: always()
         with:
-          name: ${{ steps.verify.outcome == 'success' && 'Kubogram' || 'Kubogram-unverified' }}
-          path: Kubogram.ipa
-          if-no-files-found: error
-          retention-days: 3
+          name: ios12-errors
+          path: errors.txt
+          if-no-files-found: ignore
+          retention-days: 5
