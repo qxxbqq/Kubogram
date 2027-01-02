@@ -8,11 +8,11 @@
   · <a href="BUILDING.md">Собрать самостоятельно</a>
 </p>
 
-**Стабильная версия:** [1.0](https://github.com/qxxbqq/Kubogram/releases/tag/v1.0) · **Тестовая версия:** [1.1 RC1 · сборка 12](https://github.com/qxxbqq/Kubogram/releases/tag/v1.1-rc.1)
+**Стабильная версия:** [1.0](https://github.com/qxxbqq/Kubogram/releases/tag/v1.0) · **Тестовая версия:** [1.1 RC2 · сборка 13](https://github.com/qxxbqq/Kubogram/releases/tag/v1.1-rc.2)
 
 ## Установка
 
-Для проверки **1.1 RC1** скачай [Kubogram-AppSync.ipa](https://github.com/qxxbqq/Kubogram/releases/download/v1.1-rc.1/Kubogram-AppSync.ipa) и установи через Filza с AppSync Unified поверх 1.0. Не удаляй приложение перед обновлением.
+Для проверки **1.1 RC2** скачай [Kubogram-AppSync.ipa](https://github.com/qxxbqq/Kubogram/releases/download/v1.1-rc.2/Kubogram-AppSync.ipa) и установи через Filza с AppSync Unified поверх 1.0 или RC1. Не удаляй приложение перед обновлением.
 
 Для установки **Kubogram 1.0** через Filza потребуется **AppSync Unified**.
 
@@ -25,6 +25,8 @@
 ## Что изменилось
 
 ### 1.1 · тестовая сборка
+
+- В RC2 изменён фон кнопок «Назад» и поиска, чтобы при прокрутке профиля и настроек под ними не появлялись чёрные круги.
 
 - При обычном открытии чата запрашивается 30 сообщений вместо 44. История рекомендованных каналов заранее не загружается.
 - Аватарки и Premium-эмодзи в сообщениях и статусах остаются анимированными. Стикеры в чате и анимации подарков воспроизводятся один раз. В клавиатуре GIF отображаются превью.
