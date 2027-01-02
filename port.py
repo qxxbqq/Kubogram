@@ -2,6 +2,8 @@
 from pathlib import Path
 import json
 import platform
+from lite import optimize
+import legacy_ui
 
 def patch(path, before, after):
     p = Path(path)
@@ -28,9 +30,15 @@ patch("Telegram/BUILD", "<string>Telegram</string>", "<string>Kubogram Lab</stri
 patch("submodules/TelegramApi/Package.swift", "platforms: [.macOS(.v10_13)]",
       "platforms: [.macOS(.v10_13), .iOS(.v12)]")
 td = Path("third-party/td/build-td-bazel.sh")
-td.write_text(td.read_text().replace("-miphoneos-version-min=13.0", "-miphoneos-version-min=12.0")
+td.write_text(td.read_text().replace("-DIOS_DEPLOYMENT_TARGET=13.0", "-DIOS_DEPLOYMENT_TARGET=12.0")
+              .replace("-miphoneos-version-min=13.0", "-miphoneos-version-min=12.0")
               .replace("arm64-apple-ios13.0 ", "arm64-apple-ios12.0 ")
               .replace("-DCMAKE_TOOLCHAIN_FILE=toolchain.cmake", "-DCMAKE_TOOLCHAIN_FILE=toolchain.cmake -DCMAKE_OSX_ARCHITECTURES=arm64"))
+for lib in ["libjxl", "mozjpeg", "webp", "svt-av1"]:
+    patch(f"third-party/{lib}/build-{lib}-bazel.sh", "-miphoneos-version-min=13.0", "-miphoneos-version-min=12.0")
+patch("submodules/ffmpeg/Sources/FFMpeg/build-ffmpeg-bazel.sh", 'DEPLOYMENT_TARGET="13.0"', 'DEPLOYMENT_TARGET="12.0"')
+optimize(Path("."))
+legacy_ui.apply(Path("."))
 with open(".bazelrc", "a") as f:
     f.write("""
 build --//Telegram:disableProvisioningProfiles

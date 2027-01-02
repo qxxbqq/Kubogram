@@ -31,6 +31,7 @@ jobs:
           xcodebuild -version
           python3 ../port.py
           git diff --stat
+          git diff --name-only -z -- '*.swift' | xargs -0 -n1 xcrun swiftc -frontend -parse
       - name: Compile TelegramApi for iPhone 6
         id: api
         continue-on-error: true
