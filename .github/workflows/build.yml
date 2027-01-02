@@ -50,6 +50,11 @@ jobs:
           git apply ../iphone6.patch
           git apply --check ../performance.patch
           git apply ../performance.patch
+          cp ../compat/RoundVideo.swift submodules/TelegramApi/Sources/
+          cp ../compat/FetchRoundVideo.swift submodules/TelegramCore/Sources/State/
+          xcrun swiftc -frontend -parse ../compat/FetchRoundVideo.swift
+          xcrun swiftc -j 3 -enable-batch-mode submodules/TelegramApi/Sources/*.swift ../compat/tests/main.swift -o "$RUNNER_TEMP/round-video-test"
+          "$RUNNER_TEMP/round-video-test"
           for icon in Telegram/Telegram-iOS/DefaultAppIcon.xcassets/AppIconLLC.appiconset/*.png; do
             size=$(sips -g pixelWidth "$icon" | awk '/pixelWidth:/ {print $2}')
             sips -z "$size" "$size" ../assets/icon.png --out "$icon" >/dev/null

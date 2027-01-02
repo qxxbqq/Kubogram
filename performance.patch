@@ -1126,3 +1126,40 @@
          
          self.hitTestSlop = UIEdgeInsets(top: -2.0, left: -12.0, bottom: -2.0, right: -12.0)
          
+--- a/submodules/TelegramCore/Sources/State/AccountViewTracker.swift
++++ b/submodules/TelegramCore/Sources/State/AccountViewTracker.swift
+@@ -1099,7 +1099,8 @@
+                                 return Signal<(Peer, [Api.Message], [Api.Chat], [Api.User]), NoError>.single((peer, [], [], []))
+                             }
+                             |> mapToSignal { topPeer, messages, chats, users -> Signal<Void, NoError> in
+-                                return account.postbox.transaction { transaction -> Void in
++                                return account.postbox.transaction { transaction -> [MessageId] in
++                                    var unresolved: [MessageId] = []
+                                     let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
+                                     updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+                                     
+@@ -1110,10 +1111,24 @@
+                                         guard case let .Id(id) = storeMessage.id else {
+                                             continue
+                                         }
++                                        if id.namespace == Namespaces.Message.Cloud, id.peerId == topPeer.id,
++                                           storeMessage.media.count == 1, storeMessage.media.first is TelegramMediaUnsupported {
++                                            unresolved.append(id)
++                                        }
+                                         transaction.updateMessage(id, update: { _ in
+                                             return .update(storeMessage)
+                                         })
+                                     }
++                                    return unresolved
++                                }
++                                |> mapToSignal { ids -> Signal<Void, NoError> in
++                                    // The tracker already deduplicates visible messages for ten hours.
++                                    // Serialize these lookups to avoid a burst when opening an old chat.
++                                    var chain: Signal<Void, NoError> = .complete()
++                                    for id in ids {
++                                        chain = chain |> then(kubogramFetchRoundVideo(account: account, peer: topPeer, id: id))
++                                    }
++                                    return chain
+                                 }
+                             }
+                         }

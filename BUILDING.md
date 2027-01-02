@@ -7,7 +7,7 @@
 ## Как запустить с Windows
 
 1. Создай пустой **приватный** репозиторий на GitHub. В Settings → Billing проверь доступные минуты Actions для macOS и лимит расходов. Сборка большая и может исчерпать бесплатную квоту.
-2. Скопируй в основную ветку `iphone6.patch`, `performance.patch`, `assets/icon.png` и `.github/workflows/build.yml`, сохранив пути. Если работаешь в уже настроенном репозитории Kubogram, переходи к шагу 4.
+2. Скопируй в основную ветку `iphone6.patch`, `performance.patch`, каталог `compat/`, `assets/icon.png` и `.github/workflows/build.yml`, сохранив пути. Если работаешь в уже настроенном репозитории Kubogram, переходи к шагу 4.
 3. Получи свои `api_id` и `api_hash` в [API development tools](https://my.telegram.org/apps). В Settings → Secrets and variables → Actions → New repository secret создай `TG_API_ID` и `TG_API_HASH`. Значения попадут в бинарник, не публикуй артефакт.
 4. Actions → Kubogram → Run workflow. При успехе в Artifacts появится `Kubogram`. Скачай и распакуй в течение 3 дней.
 5. Actions выдаёт **неподписанный** IPA. Для установки через Filza используй [готовую версию для AppSync](README.md). Для самостоятельной подписи задай отдельный Bundle ID приложения и соответствующие идентификаторы расширений. Push-уведомления могут не работать.
