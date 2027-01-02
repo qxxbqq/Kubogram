@@ -35,7 +35,10 @@ func fixture(channel: Bool = false, mediaFlags: Int32 = 129, videoFlags: Int32 =
 let query = KubogramRoundVideo.request(id: 47, channel: nil)
 let reader = BufferReader(query.1)
 precondition(reader.readInt32() == Int32(bitPattern: 0xda9b0d0d))
-precondition(reader.readInt32() == 239 && reader.readInt32() == 0x63c66506)
+precondition(reader.readInt32() == 239)
+precondition(reader.readInt32() == 0x63c66506)
+let expected = Api.functions.messages.getMessages(id: [.inputMessageID(id: 47)]).1.makeData()
+precondition(query.1.makeData().dropFirst(8).elementsEqual(expected))
 for channel in [false, true] {
     guard let video = query.2.parse(fixture(channel: channel, reply: channel))?.first,
           !video.consumed, video.date == 1700000000,

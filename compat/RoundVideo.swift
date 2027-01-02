@@ -14,7 +14,12 @@ public struct KubogramRoundVideo {
         let payload = Buffer()
         payload.appendInt32(Int32(bitPattern: 0xda9b0d0d)) // invokeWithLayer
         payload.appendInt32(239)
-        payload.appendBuffer(query.1)
+        // This revision's appendBuffer copies bytes without advancing _size.
+        query.1.makeData().withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            if let address = bytes.baseAddress {
+                payload.appendBytes(address, length: UInt(bytes.count))
+            }
+        }
         return (query.0, payload, DeserializeFunctionResponse<[KubogramRoundVideo]> { buffer in
             // Return an empty result for unsupported media, not a TL transport error.
             guard let video = decode(BufferReader(buffer), id: id) else { return [] }
