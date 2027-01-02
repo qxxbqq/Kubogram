@@ -62,7 +62,7 @@ jobs:
           python3 -u build-system/Make/Make.py --overrideXcodeVersion \
             --bazelUserRoot=/private/var/tmp/kubo2 build \
             --configurationPath=build-system/appstore-configuration.json \
-            --codesigningInformationPath=build-system/fake-codesigning \
+            --xcodeManagedCodesigning \
             --configuration=debug_arm64 --buildNumber="$((200000 + GITHUB_RUN_NUMBER))" \
             2>&1 | tee "$RUNNER_TEMP/port.log"
           test "${{ steps.api.outcome }}" = success
