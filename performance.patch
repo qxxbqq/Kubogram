@@ -1088,3 +1088,41 @@
  }
  
  + (NSUInteger)thumbnailImageSoftMemoryLimit
+--- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNavigationButton.swift
++++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNavigationButton.swift
+@@ -126,7 +126,7 @@
+     private let iconNode: ASImageNode
+     private let backIconLayer: SimpleShapeLayer
+     private var animationNode: MoreIconNode?
+-    private let backgroundNode: NavigationBackgroundNode
++    private let backgroundNode: ASDisplayNode
+     
+     private var key: PeerInfoHeaderNavigationButtonKey?
+     
+@@ -155,7 +155,7 @@
+         self.backIconLayer.isHidden = true
+         self.backIconLayer.path = try? convertSvgPath("M10.5,2 L1.5,11 L10.5,20 ")
+         
+-        self.backgroundNode = NavigationBackgroundNode(color: .clear, enableBlur: true)
++        self.backgroundNode = ASDisplayNode()
+         
+         super.init(pointerStyle: .insetRectangle(-8.0, 2.0))
+         
+@@ -202,7 +202,7 @@
+         self.contentsColor = contentsColor
+         self.canBeExpanded = canBeExpanded
+         
+-        self.backgroundNode.updateColor(color: backgroundColor, transition: transition)
++        transition.updateBackgroundColor(node: self.backgroundNode, color: backgroundColor)
+         
+         transition.updateTintColor(layer: self.textNode.layer, color: self.contentsColor)
+         transition.updateTintColor(view: self.iconNode.view, color: self.contentsColor)
+@@ -413,7 +413,7 @@
+         }
+         let backgroundFrame = CGRect(origin: CGPoint(x: floor((resultSize.width - backgroundWidth) * 0.5), y: floor((resultSize.height - diameter) * 0.5)), size: CGSize(width: backgroundWidth, height: diameter))
+         transition.updateFrame(node: self.backgroundNode, frame: backgroundFrame)
+-        self.backgroundNode.update(size: backgroundFrame.size, cornerRadius: diameter * 0.5, transition: transition)
++        transition.updateCornerRadius(layer: self.backgroundNode.layer, cornerRadius: diameter * 0.5)
+         
+         self.hitTestSlop = UIEdgeInsets(top: -2.0, left: -12.0, bottom: -2.0, right: -12.0)
+         
