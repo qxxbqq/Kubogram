@@ -30,6 +30,10 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
           xcodebuild -version
           python3 ../port.py
+          for icon in Telegram/Telegram-iOS/DefaultAppIcon.xcassets/AppIconLLC.appiconset/*.png; do
+            size=$(sips -g pixelWidth "$icon" | awk '/pixelWidth:/ {print $2}')
+            sips -z "$size" "$size" ../assets/icon.png --out "$icon" >/dev/null
+          done
           git diff --stat
           git diff --name-only -z -- '*.swift' | xargs -0 -n1 xcrun swiftc -frontend -parse
       - name: Compile TelegramApi for iPhone 6
@@ -70,7 +74,7 @@ jobs:
         if: always()
         run: |
           if test -f "$RUNNER_TEMP/port.log"; then
-            grep -E 'error: |ERROR: |fatal error:' "$RUNNER_TEMP/port.log" | cut -c1-400 | sort -u > errors.txt || true
+            grep -A 4 -E 'error: |ERROR: |fatal error:|Error in fail:' "$RUNNER_TEMP/port.log" | cut -c1-400 > errors.txt || true
             head -60 errors.txt >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v4

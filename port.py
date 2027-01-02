@@ -27,6 +27,8 @@ settings.update(bundle_id="io.qxxbqq.kubogram.experimental", team_id="KUBOGRAM01
 config.write_text(json.dumps(settings))
 patch("Telegram/BUILD", 'minimum_os_version = "15.0"', 'minimum_os_version = "12.0"')
 patch("Telegram/BUILD", "<string>Telegram</string>", "<string>Kubogram Lab</string>")
+patch("Telegram/BUILD", 'app_icons = [ ":{}_icon".format(name) for name in composer_icon_folders ],',
+      'app_icons = glob(["Telegram-iOS/DefaultAppIcon.xcassets/AppIconLLC.appiconset/*"]),')
 patch("submodules/TelegramApi/Package.swift", "platforms: [.macOS(.v10_13)]",
       "platforms: [.macOS(.v10_13), .iOS(.v12)]")
 td = Path("third-party/td/build-td-bazel.sh")
